@@ -1,6 +1,8 @@
 package com.datagasto.app.ui
 
 import android.app.Application
+import android.content.res.Configuration
+import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +19,7 @@ import com.datagasto.app.data.UsageMode
 import com.datagasto.app.data.UsageRange
 import com.datagasto.app.data.UsageRepository
 import com.datagasto.app.data.UnlimitedAppInfo
+import com.datagasto.app.util.buildRawConsumptionCsv
 import com.datagasto.app.util.isNewerVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +52,8 @@ data class UiState(
     val error: String? = null,
     val message: String? = null,
     val updateState: UpdateState = UpdateState.Idle,
+    val darkTheme: Boolean = false,
+    val exporting: Boolean = false,
 )
 
 class DatagastoViewModel(application: Application) : AndroidViewModel(application) {
@@ -58,6 +63,7 @@ class DatagastoViewModel(application: Application) : AndroidViewModel(applicatio
     private val _state = MutableStateFlow(
         UiState(
             config = settingsStore.load(),
+            darkTheme = settingsStore.loadDarkTheme() ?: isSystemDarkTheme(application),
             unlimitedApps = UNLIMITED_CANDIDATES.map { repository.unlimitedAppInfo(it) },
         ),
     )
@@ -206,6 +212,49 @@ class DatagastoViewModel(application: Application) : AndroidViewModel(applicatio
     fun messageShown() {
         _state.update { it.copy(message = null) }
     }
+
+    fun setDarkTheme(enabled: Boolean) {
+        settingsStore.saveDarkTheme(enabled)
+        _state.update { it.copy(darkTheme = enabled) }
+    }
+
+    fun exportConsumption() {
+        if (_state.value.exporting) return
+        _state.update { it.copy(exporting = true) }
+        viewModelScope.launch {
+            val result = runCatching {
+                val file = withContext(Dispatchers.IO) {
+                    val config = _state.value.config
+                    val export = repository.buildRawExport(config)
+                    val csv = buildRawConsumptionCsv(
+                        export = export,
+                        config = config,
+                        appVersion = BuildConfig.VERSION_NAME,
+                        device = "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} " +
+                            "(API ${Build.VERSION.SDK_INT})",
+                    )
+                    repository.writeExportCsv(csv)
+                }
+                repository.shareExportCsv(file)
+            }
+            val failure = result.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            _state.update { state ->
+                state.copy(
+                    exporting = false,
+                    message = when {
+                        failure != null -> "No se pudo exportar el consumo."
+                        result.getOrNull() == false -> "No se pudo abrir el menú para compartir."
+                        else -> state.message
+                    },
+                )
+            }
+        }
+    }
+
+    private fun isSystemDarkTheme(application: Application): Boolean =
+        (application.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
 
     fun checkForUpdates() {
         val current = _state.value.updateState

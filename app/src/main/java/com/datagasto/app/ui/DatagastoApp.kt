@@ -1,5 +1,6 @@
 package com.datagasto.app.ui
 
+import android.app.Activity
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,9 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -53,6 +57,7 @@ fun DatagastoApp(viewModel: DatagastoViewModel = viewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val view = LocalView.current
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -60,6 +65,16 @@ fun DatagastoApp(viewModel: DatagastoViewModel = viewModel()) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !state.darkTheme
+                isAppearanceLightNavigationBars = !state.darkTheme
+            }
+        }
     }
 
     var tab by rememberSaveable { mutableStateOf(AppTab.HOME) }
@@ -74,7 +89,7 @@ fun DatagastoApp(viewModel: DatagastoViewModel = viewModel()) {
         }
     }
 
-    DatagastoTheme {
+    DatagastoTheme(darkTheme = state.darkTheme) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
@@ -111,6 +126,8 @@ fun DatagastoApp(viewModel: DatagastoViewModel = viewModel()) {
                         onResetPlanToday = viewModel::resetPlanToday,
                         onToggleExcluded = viewModel::setExcluded,
                         onOpenSettings = { openUsageAccessSettings(context) },
+                        onDarkThemeChange = viewModel::setDarkTheme,
+                        onExportConsumption = viewModel::exportConsumption,
                         onCheckForUpdates = viewModel::checkForUpdates,
                         onDownloadUpdate = viewModel::downloadUpdate,
                         onInstallUpdate = viewModel::installUpdate,

@@ -24,6 +24,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
@@ -67,6 +69,8 @@ fun SettingsScreen(
     onResetPlanToday: () -> Unit,
     onToggleExcluded: (String, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
+    onDarkThemeChange: (Boolean) -> Unit,
+    onExportConsumption: () -> Unit,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -83,6 +87,10 @@ fun SettingsScreen(
                 refreshing = state.refreshing,
                 onRefresh = onRefresh,
             )
+        }
+        item(key = "appearance-label") { SectionLabel("Apariencia") }
+        item(key = "appearance") {
+            AppearanceCard(darkTheme = state.darkTheme, onDarkThemeChange = onDarkThemeChange)
         }
         item(key = "plan-label") { SectionLabel("Plan Tigo") }
         item(key = "plan") {
@@ -114,6 +122,10 @@ fun SettingsScreen(
             AccessCard(hasAccess = state.hasUsageAccess, onOpenSettings = onOpenSettings)
         }
         item(key = "privacy") { PrivacyCard() }
+        item(key = "export-label") { SectionLabel("Datos") }
+        item(key = "export") {
+            ExportCard(exporting = state.exporting, onExport = onExportConsumption)
+        }
         item(key = "update-label") { SectionLabel("Actualizaciones") }
         item(key = "update") {
             UpdateCard(
@@ -429,6 +441,63 @@ private fun PrivacyRow(icon: ImageVector, title: String, body: String) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun AppearanceCard(darkTheme: Boolean, onDarkThemeChange: (Boolean) -> Unit) {
+    BrandCard(contentPadding = PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Rounded.Settings)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Modo oscuro", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (darkTheme) "Fondo oscuro y texto claro activados."
+                    else "Tema claro activado.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Switch(
+                checked = darkTheme,
+                onCheckedChange = onDarkThemeChange,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExportCard(exporting: Boolean, onExport: () -> Unit) {
+    BrandCard(contentPadding = PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Rounded.Share)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Exportar consumo", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Genera un CSV con el consumo móvil crudo por app y UID (plan, hoy y últimos 7 días) " +
+                        "para comparar con Tigo.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(
+            onClick = onExport,
+            enabled = !exporting,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (exporting) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(if (exporting) "Generando CSV…" else "Exportar CSV")
         }
     }
 }

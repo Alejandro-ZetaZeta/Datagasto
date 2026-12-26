@@ -5,16 +5,20 @@ package com.datagasto.app.data
 import android.app.AppOpsManager
 import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
+import android.content.ClipData
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.os.Process
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
 import com.datagasto.app.util.PlanPeriod
 import com.datagasto.app.util.billableBytes
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -37,6 +41,7 @@ class UsageRepository(context: Context) {
         val excluded: Boolean,
     )
     private class Aggregate(val identity: UidIdentity, var bytes: Long)
+    private data class RawTraffic(val rxBytes: Long, val txBytes: Long)
 
     /** El permiso de "Acceso de uso" es un app-op especial que el usuario concede en Ajustes. */
     fun hasUsageAccess(): Boolean {
@@ -116,6 +121,66 @@ class UsageRepository(context: Context) {
         )
     }
 
+    /** Datos crudos por UID para exportar y comparar con la facturación del operador. */
+    fun buildRawExport(
+        config: PlanConfig,
+        now: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): RawConsumptionExport {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val period = config.period ?: fallbackPeriod(today)
+        val ranges = listOf(
+            RawPeriodRange(
+                key = "plan",
+                title = "Plan",
+                start = startOfDayMillis(period.start, zone),
+                end = minOf(now, startOfDayMillis(period.endExclusive, zone)),
+            ),
+            RawPeriodRange(
+                key = "hoy",
+                title = "Hoy",
+                start = startOfDayMillis(today, zone),
+                end = now,
+            ),
+            RawPeriodRange(
+                key = "7dias",
+                title = "Últimos 7 días",
+                start = startOfDayMillis(today.minusDays(6), zone),
+                end = now,
+            ),
+        )
+        val periods = ranges.map { range ->
+            val rows = if (range.end > range.start) {
+                rawRows(queryMobileRaw(range.start, range.end), config.excludedPackages)
+            } else {
+                emptyList()
+            }
+            RawPeriodUsage(range.key, range.title, range.start, range.end, rows)
+        }
+        return RawConsumptionExport(generatedAt = now, zone = zone, periods = periods)
+    }
+
+    fun writeExportCsv(csv: String): File {
+        val dir = File(appContext.cacheDir, "exports").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val file = File(dir, "Datagasto-consumo.csv")
+        file.writeText(csv, Charsets.UTF_8)
+        return file
+    }
+
+    fun shareExportCsv(file: File): Boolean {
+        val uri = FileProvider.getUriForFile(appContext, "${appContext.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Consumo Datagasto")
+            clipData = ClipData.newUri(appContext.contentResolver, "Consumo Datagasto", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, "Compartir consumo").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { appContext.startActivity(chooser) }.isSuccess
+    }
+
     private fun appInstalled(packageName: String): Boolean = try {
         packageManager.getApplicationInfo(packageName, 0)
         true
@@ -172,7 +237,7 @@ class UsageRepository(context: Context) {
      * Resumen de tráfico móvil por UID en [startMillis, endMillis).
      * Se pasa subscriberId = null para incluir todas las redes móviles (SIM física y eSIM).
      */
-    private fun queryMobilePerUid(startMillis: Long, endMillis: Long): Map<Int, Long> {
+    private fun queryMobileRaw(startMillis: Long, endMillis: Long): Map<Int, RawTraffic> {
         if (endMillis <= startMillis) return emptyMap()
         val stats = networkStatsManager.querySummary(
             ConnectivityManager.TYPE_MOBILE,
@@ -180,19 +245,44 @@ class UsageRepository(context: Context) {
             startMillis,
             endMillis,
         ) ?: throw IllegalStateException("Android no devolvió estadísticas de red")
-        val result = HashMap<Int, Long>()
+        val result = HashMap<Int, RawTraffic>()
         try {
             val bucket = NetworkStats.Bucket()
             while (stats.hasNextBucket()) {
                 if (!stats.getNextBucket(bucket)) break
-                val bytes = bucket.rxBytes.coerceAtLeast(0L) + bucket.txBytes.coerceAtLeast(0L)
-                if (bytes > 0L) result.merge(bucket.uid, bytes, Long::plus)
+                val rx = bucket.rxBytes.coerceAtLeast(0L)
+                val tx = bucket.txBytes.coerceAtLeast(0L)
+                if (rx + tx > 0L) {
+                    val existing = result[bucket.uid]
+                    result[bucket.uid] = if (existing == null) {
+                        RawTraffic(rx, tx)
+                    } else {
+                        RawTraffic(existing.rxBytes + rx, existing.txBytes + tx)
+                    }
+                }
             }
         } finally {
             stats.close()
         }
         return result
     }
+
+    private fun queryMobilePerUid(startMillis: Long, endMillis: Long): Map<Int, Long> =
+        queryMobileRaw(startMillis, endMillis).mapValues { it.value.rxBytes + it.value.txBytes }
+
+    private fun rawRows(uidTraffic: Map<Int, RawTraffic>, excludedPackages: Set<String>): List<RawUidUsage> =
+        uidTraffic.map { (uid, traffic) ->
+            val packages = packageManager.getPackagesForUid(uid)?.toList().orEmpty()
+            val identity = identityForUid(uid, excludedPackages)
+            RawUidUsage(
+                uid = uid,
+                packages = packages,
+                label = identity.label,
+                rxBytes = traffic.rxBytes,
+                txBytes = traffic.txBytes,
+                excluded = identity.excluded,
+            )
+        }.sortedWith(compareByDescending<RawUidUsage> { it.totalBytes }.thenBy { it.label.lowercase() })
 
     private fun aggregate(uidBytes: Map<Int, Long>, excludedPackages: Set<String>): List<AppUsage> {
         val aggregates = LinkedHashMap<String, Aggregate>()
@@ -262,4 +352,6 @@ class UsageRepository(context: Context) {
 
     private fun startOfDayMillis(date: LocalDate, zone: ZoneId): Long =
         date.atStartOfDay(zone).toInstant().toEpochMilli()
+
+    private data class RawPeriodRange(val key: String, val title: String, val start: Long, val end: Long)
 }

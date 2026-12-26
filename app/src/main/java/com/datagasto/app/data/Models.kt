@@ -3,6 +3,7 @@ package com.datagasto.app.data
 import androidx.compose.ui.graphics.ImageBitmap
 import com.datagasto.app.util.PlanPeriod
 import java.time.LocalDate
+import java.time.ZoneId
 
 const val WHATSAPP_PACKAGE = "com.whatsapp"
 const val SPOTIFY_PACKAGE = "com.spotify.music"
@@ -84,4 +85,34 @@ data class UnlimitedAppInfo(
     val label: String,
     val installed: Boolean,
     val icon: ImageBitmap?,
+)
+
+/** Fila cruda de tráfico móvil por UID, tal como la reporta NetworkStatsManager. */
+data class RawUidUsage(
+    val uid: Int,
+    val packages: List<String>,
+    val label: String,
+    val rxBytes: Long,
+    val txBytes: Long,
+    val excluded: Boolean,
+) {
+    val totalBytes: Long get() = rxBytes + txBytes
+}
+
+data class RawPeriodUsage(
+    val key: String,
+    val title: String,
+    val startMillis: Long,
+    val endMillis: Long,
+    val rows: List<RawUidUsage>,
+) {
+    val totalBytes: Long get() = rows.sumOf { it.totalBytes }
+    val excludedBytes: Long get() = rows.filter { it.excluded }.sumOf { it.totalBytes }
+    val billableBytes: Long get() = (totalBytes - excludedBytes).coerceAtLeast(0L)
+}
+
+data class RawConsumptionExport(
+    val generatedAt: Long,
+    val zone: ZoneId,
+    val periods: List<RawPeriodUsage>,
 )

@@ -32,7 +32,7 @@ En **Ajustes → Actualizaciones → Buscar actualización**, Datagasto consulta
 
 - **Inicio:** GB disponibles, barra de progreso, consumo y ahorro de apps ilimitadas, promedio diario, presupuesto hasta el vencimiento y últimos 7 días. Cambia entre **Sin ilimitadas** (descuenta WhatsApp y Spotify) y **Con ilimitadas** (suma todo) para comparar con Tigo.
 - **Consumo por app:** períodos Hoy, 7 días y Plan; resumen al plan/ilimitadas, filtros y lista ordenada con iconos.
-- **Ajustes:** GB del plan, fechas de inicio y vencimiento con calendario en español, atajo **Reiniciar** (hoy + 30 días), apps que no descuentan y estado de permisos.
+- **Ajustes:** GB del plan, fechas de inicio y vencimiento con calendario en español, atajo **Reiniciar** (hoy + 30 días), apps que no descuentan, **modo oscuro** manual, **exportar consumo crudo en CSV** (por UID, plan/hoy/7 días) y actualizaciones desde la app.
 
 ## Cálculo
 
@@ -45,7 +45,7 @@ En **Ajustes → Actualizaciones → Buscar actualización**, Datagasto consulta
 
 - La configuración queda solo en `SharedPreferences` locales, sin respaldo en la nube ni transferencia entre dispositivos.
 - No hay VPN, cuentas, anuncios ni proceso en segundo plano. El permiso de internet se usa únicamente para consultar y descargar releases de GitHub.
-- No se puede leer la facturación de Tigo ni modificar el tráfico.
+- No se puede leer la facturación de Tigo ni modificar el tráfico. El CSV de exportación se comparte mediante el selector de Android y solo contiene las estadísticas locales de tráfico por UID.
 
 ## Limitaciones
 
@@ -72,7 +72,7 @@ app/src/main/java/com/datagasto/app/
 ├─ MainActivity.kt
 ├─ data/       Models, SettingsStore, UsageRepository, UpdateRepository
 ├─ ui/         DatagastoApp, ViewModel, HomeScreen, AppsScreen, SettingsScreen, PlanDialog, Components
-└─ util/       UsageUtils, UpdateUtils (comparación de versiones y releases)
+└─ util/       UsageUtils, UpdateUtils (comparación de versiones y releases), ConsumptionCsv
 .github/workflows/  ci.yml y release.yml
 ```
 

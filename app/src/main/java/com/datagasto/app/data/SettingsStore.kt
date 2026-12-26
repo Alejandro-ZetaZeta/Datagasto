@@ -8,6 +8,14 @@ import java.time.LocalDate
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("datagasto_settings", Context.MODE_PRIVATE)
 
+    /** Null si el usuario nunca eligió tema; la app usa el tema del sistema. */
+    fun loadDarkTheme(): Boolean? =
+        if (prefs.contains(KEY_DARK_THEME)) prefs.getBoolean(KEY_DARK_THEME, false) else null
+
+    fun saveDarkTheme(darkTheme: Boolean) {
+        prefs.edit { putBoolean(KEY_DARK_THEME, darkTheme) }
+    }
+
     fun load(): PlanConfig {
         val allowance = prefs.getLong(KEY_ALLOWANCE, 0L).coerceAtLeast(0L)
         val excluded = if (prefs.contains(KEY_EXCLUDED)) {
@@ -65,5 +73,6 @@ class SettingsStore(context: Context) {
         const val KEY_PLAN_START = "plan_start_epoch_day"
         const val KEY_PLAN_END = "plan_end_epoch_day"
         const val KEY_LEGACY_START_DAY = "cycle_start_day"
+        const val KEY_DARK_THEME = "dark_theme"
     }
 }
