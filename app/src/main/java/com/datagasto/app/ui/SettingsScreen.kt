@@ -23,11 +23,15 @@ import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -47,10 +51,13 @@ import androidx.compose.ui.unit.sp
 import com.datagasto.app.BuildConfig
 import com.datagasto.app.data.PlanConfig
 import com.datagasto.app.data.UnlimitedAppInfo
+import com.datagasto.app.data.UpdateState
 import com.datagasto.app.util.daysLabel
+import com.datagasto.app.util.formatBytes
 import com.datagasto.app.util.formatFullDate
 import com.datagasto.app.util.formatGb
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -60,6 +67,9 @@ fun SettingsScreen(
     onResetPlanToday: () -> Unit,
     onToggleExcluded: (String, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: () -> Unit,
+    onInstallUpdate: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -104,6 +114,15 @@ fun SettingsScreen(
             AccessCard(hasAccess = state.hasUsageAccess, onOpenSettings = onOpenSettings)
         }
         item(key = "privacy") { PrivacyCard() }
+        item(key = "update-label") { SectionLabel("Actualizaciones") }
+        item(key = "update") {
+            UpdateCard(
+                updateState = state.updateState,
+                onCheck = onCheckForUpdates,
+                onDownload = onDownloadUpdate,
+                onInstall = onInstallUpdate,
+            )
+        }
         item(key = "about") { AboutFooter() }
     }
 }
@@ -371,8 +390,8 @@ private fun PrivacyCard() {
         Spacer(Modifier.height(14.dp))
         PrivacyRow(
             icon = Icons.Rounded.Info,
-            title = "Sin VPN ni internet",
-            body = "No usa VPN, no se conecta a servidores y no tiene permiso de internet.",
+            title = "Sin VPN ni rastreo",
+            body = "No usa VPN, cuentas ni anuncios. Solo se conecta a GitHub para comprobar e instalar actualizaciones.",
         )
         Spacer(Modifier.height(14.dp))
         PrivacyRow(
@@ -410,6 +429,125 @@ private fun PrivacyRow(icon: ImageVector, title: String, body: String) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+@Composable
+private fun UpdateCard(
+    updateState: UpdateState,
+    onCheck: () -> Unit,
+    onDownload: () -> Unit,
+    onInstall: () -> Unit,
+) {
+    BrandCard(contentPadding = PaddingValues(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(Icons.Rounded.Refresh)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Actualizaciones", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    "Versión instalada: ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        when (updateState) {
+            UpdateState.Idle -> FilledTonalButton(onClick = onCheck, modifier = Modifier.fillMaxWidth()) {
+                Text("Buscar actualización")
+            }
+            UpdateState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Buscando actualizaciones…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            UpdateState.UpToDate -> Column {
+                Text(
+                    "Tienes la última versión disponible.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+                TextButton(onClick = onCheck, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("Comprobar de nuevo")
+                }
+            }
+            is UpdateState.Available -> Column {
+                Text(
+                    "Nueva versión v${updateState.version} disponible",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (updateState.notes.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = updateState.notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 6,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = onDownload, modifier = Modifier.fillMaxWidth()) {
+                    val size = updateState.asset.sizeBytes
+                    Text(
+                        if (size > 0L) "Descargar e instalar · ${formatBytes(size)}"
+                        else "Descargar e instalar",
+                    )
+                }
+            }
+            is UpdateState.Downloading -> Column {
+                Text(
+                    "Descargando v${updateState.version}…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                val progress = updateState.progress
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (progress != null) "${(progress * 100).roundToInt()} %" else "Descargando…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            is UpdateState.ReadyToInstall -> Column {
+                Text(
+                    "v${updateState.version} descargada y lista para instalar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onInstall, modifier = Modifier.fillMaxWidth()) {
+                    Text("Instalar actualización")
+                }
+            }
+            is UpdateState.Failed -> Column {
+                Text(
+                    updateState.message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Spacer(Modifier.height(4.dp))
+                TextButton(onClick = onCheck, contentPadding = PaddingValues(horizontal = 0.dp)) {
+                    Text("Reintentar")
+                }
+            }
         }
     }
 }

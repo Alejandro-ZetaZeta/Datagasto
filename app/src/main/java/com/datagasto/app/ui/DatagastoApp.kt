@@ -111,6 +111,9 @@ fun DatagastoApp(viewModel: DatagastoViewModel = viewModel()) {
                         onResetPlanToday = viewModel::resetPlanToday,
                         onToggleExcluded = viewModel::setExcluded,
                         onOpenSettings = { openUsageAccessSettings(context) },
+                        onCheckForUpdates = viewModel::checkForUpdates,
+                        onDownloadUpdate = viewModel::downloadUpdate,
+                        onInstallUpdate = viewModel::installUpdate,
                     )
                 }
             }

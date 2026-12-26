@@ -4,15 +4,20 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.datagasto.app.BuildConfig
 import com.datagasto.app.data.DashboardData
 import com.datagasto.app.data.PlanConfig
 import com.datagasto.app.data.RangeUsage
 import com.datagasto.app.data.SettingsStore
 import com.datagasto.app.data.UNLIMITED_CANDIDATES
+import com.datagasto.app.data.UpdateException
+import com.datagasto.app.data.UpdateRepository
+import com.datagasto.app.data.UpdateState
 import com.datagasto.app.data.UsageMode
 import com.datagasto.app.data.UsageRange
 import com.datagasto.app.data.UsageRepository
 import com.datagasto.app.data.UnlimitedAppInfo
+import com.datagasto.app.util.isNewerVersion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,6 +29,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.LocalDate
 
 data class UiState(
@@ -39,11 +48,13 @@ data class UiState(
     val appsLoading: Boolean = false,
     val error: String? = null,
     val message: String? = null,
+    val updateState: UpdateState = UpdateState.Idle,
 )
 
 class DatagastoViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = UsageRepository(application)
     private val settingsStore = SettingsStore(application)
+    private val updateRepository = UpdateRepository(application)
     private val _state = MutableStateFlow(
         UiState(
             config = settingsStore.load(),
@@ -194,6 +205,92 @@ class DatagastoViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun messageShown() {
         _state.update { it.copy(message = null) }
+    }
+
+    fun checkForUpdates() {
+        val current = _state.value.updateState
+        if (current is UpdateState.Checking || current is UpdateState.Downloading) return
+        _state.update { it.copy(updateState = UpdateState.Checking) }
+        viewModelScope.launch {
+            val result = runCatching { updateRepository.fetchLatestRelease() }
+            val failure = result.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            _state.update { state ->
+                if (failure != null) {
+                    return@update state.copy(updateState = UpdateState.Failed(friendlyUpdateError(failure)))
+                }
+                val release = result.getOrNull()
+                when {
+                    release == null -> state.copy(updateState = UpdateState.UpToDate)
+                    !isNewerVersion(release.version, BuildConfig.VERSION_NAME) -> state.copy(updateState = UpdateState.UpToDate)
+                    release.apk == null -> state.copy(
+                        updateState = UpdateState.Failed("La última versión no tiene un APK publicado."),
+                    )
+                    else -> state.copy(
+                        updateState = UpdateState.Available(release.version, release.notes, release.apk),
+                    )
+                }
+            }
+        }
+    }
+
+    fun downloadUpdate() {
+        val available = _state.value.updateState as? UpdateState.Available ?: return
+        _state.update { it.copy(updateState = UpdateState.Downloading(available.version, 0f)) }
+        viewModelScope.launch {
+            val result = runCatching {
+                updateRepository.downloadApk(available.asset, available.version) { progress ->
+                    _state.update { state ->
+                        if (state.updateState is UpdateState.Downloading) {
+                            state.copy(updateState = UpdateState.Downloading(available.version, progress))
+                        } else {
+                            state
+                        }
+                    }
+                }
+            }
+            val failure = result.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            if (failure != null) {
+                _state.update { it.copy(updateState = UpdateState.Failed(friendlyUpdateError(failure))) }
+                return@launch
+            }
+            val file = result.getOrThrow()
+            _state.update {
+                it.copy(updateState = UpdateState.ReadyToInstall(available.version, file.absolutePath))
+            }
+            installUpdate()
+        }
+    }
+
+    fun installUpdate() {
+        val ready = _state.value.updateState as? UpdateState.ReadyToInstall ?: return
+        if (!updateRepository.canInstallPackages()) {
+            updateRepository.openInstallPermissionSettings()
+            _state.update {
+                it.copy(message = "Activa «Instalar apps desconocidas» para Datagasto y pulsa Instalar de nuevo.")
+            }
+            return
+        }
+        val file = File(ready.apkPath)
+        if (!file.exists()) {
+            _state.update {
+                it.copy(updateState = UpdateState.Failed("El APK descargado ya no está disponible. Vuelve a intentarlo."))
+            }
+            return
+        }
+        if (!updateRepository.installApk(file)) {
+            _state.update {
+                it.copy(updateState = UpdateState.Failed("No se pudo abrir el instalador de Android."))
+            }
+        }
+    }
+
+    private fun friendlyUpdateError(failure: Throwable): String = when (failure) {
+        is UpdateException -> failure.message ?: "No se pudo completar la actualización."
+        is UnknownHostException, is SocketTimeoutException -> "No se pudo conectar con GitHub. Revisa tu conexión."
+        is IOException -> "Se interrumpió la conexión con GitHub. Inténtalo de nuevo."
+        else -> "No se pudo completar la actualización."
     }
 
     private fun friendlyError(failure: Throwable?): String = when (failure) {
