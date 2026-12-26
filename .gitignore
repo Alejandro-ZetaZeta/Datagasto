@@ -1,0 +1,17 @@
+# Android / Gradle
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+
+# Firma local: no subir a un repositorio público.
+# Guarda una copia de keystore/datagasto.jks y keystore.properties para futuras actualizaciones.
+keystore/
+keystore.properties
+
+# Sistema
+.DS_Store
+Thumbs.db
